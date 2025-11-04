@@ -1,0 +1,56 @@
+.network-switch {
+  padding: 12px;
+  background: #f8f9fa;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.network-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: #666;
+  margin-bottom: 8px;
+}
+
+.network-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.network-button {
+  flex: 1;
+  padding: 8px 12px;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #666;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.network-button:hover:not(:disabled) {
+  border-color: #667eea;
+  color: #667eea;
+}
+
+.network-button.active {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border-color: #667eea;
+  color: white;
+}
+
+.network-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.switching-indicator {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #999;
+  text-align: center;
+}
+

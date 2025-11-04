@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "USDC Payment Extension",
+  "version": "0.1.0",
+  "description": "USDC 기반 결제 크롬 확장 프로그램",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://*.supabase.co/*",
+    "https://sepolia.base.org/*",
+    "https://mainnet.base.org/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background/index.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/index.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_page": "options.html",
+  "web_accessible_resources": [
+    {
+      "resources": ["assets/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
+
