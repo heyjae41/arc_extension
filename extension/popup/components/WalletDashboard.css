@@ -21,6 +21,19 @@
   font-size: 12px;
   color: #666;
   font-family: 'Monaco', 'Menlo', monospace;
+  padding: 6px 10px;
+  background: rgba(102, 126, 234, 0.08);
+  border-radius: 6px;
+  transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  user-select: none;
+}
+
+.wallet-address:hover {
+  background: rgba(102, 126, 234, 0.15);
+  color: #667eea;
+  transform: translateY(-1px);
 }
 
 .disconnect-button {

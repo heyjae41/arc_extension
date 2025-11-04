@@ -6,6 +6,8 @@ import {
   USDC_ABI,
   BASE_SEPOLIA_RPC,
   BASE_SEPOLIA_CHAIN_ID,
+  ARC_TESTNET_RPC,
+  ARC_TESTNET_CHAIN_ID,
 } from '@/config/constants';
 
 interface WalletState {
@@ -33,124 +35,94 @@ export const useWalletStore = create<WalletState>()(
       signer: null,
 
       initialize: async () => {
-        if (typeof window.ethereum !== 'undefined') {
-          const provider = new ethers.BrowserProvider(window.ethereum);
-          const accounts = await provider.listAccounts();
-          if (accounts.length > 0) {
-            const signer = await provider.getSigner();
-            const address = await signer.getAddress();
-            const network = await provider.getNetwork();
+        try {
+          // 활성 탭에서 계정 정보 가져오기
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          if (!tabs[0]?.id) {
+            console.log('No active tab found');
+            return;
+          }
 
+          const response = await chrome.tabs.sendMessage(tabs[0].id, { 
+            type: 'GET_ACCOUNTS' 
+          });
+          
+          if (response.success && response.accounts && response.accounts.length > 0) {
+            const address = response.accounts[0];
+            const chainId = response.chainId;
+            
             // 체인 ID를 기반으로 네트워크 이름 결정
-            const chainId = network.chainId.toString(16);
             const networkName =
-              chainId === BASE_SEPOLIA_CHAIN_ID.slice(2) ||
-              chainId === BASE_SEPOLIA_CHAIN_ID
+              chainId === BASE_SEPOLIA_CHAIN_ID ||
+              chainId === BASE_SEPOLIA_CHAIN_ID.slice(2)
                 ? 'base-sepolia'
-                : chainId === '0x2105' || chainId === '8453'
-                ? 'base'
+                : chainId === ARC_TESTNET_CHAIN_ID ||
+                  chainId === ARC_TESTNET_CHAIN_ID.slice(2)
+                ? 'arc-testnet'
                 : 'base-sepolia'; // 기본값
 
+            // RPC Provider 설정 (읽기 전용)
+            const rpcUrl = networkName === 'base-sepolia' 
+              ? BASE_SEPOLIA_RPC 
+              : ARC_TESTNET_RPC;
+            
+            const provider = new ethers.JsonRpcProvider(rpcUrl);
+            
             set({
               provider,
-              signer,
+              signer: null, // Popup에서는 signer 사용 불가
               address,
               isConnected: true,
               network: networkName,
             });
+            
             await get().updateBalance();
           }
+        } catch (error) {
+          console.log('Initialize: No existing connection or tab not ready');
         }
       },
 
       connect: async () => {
-        // Chrome 확장 프로그램 팝업에서는 window.ethereum이 주입되지 않으므로
-        // 활성 탭에 스크립트를 주입하여 MetaMask에 접근
         try {
-          // chrome 객체를 명시적으로 참조하여 트리 쉐이킹 방지
-          const chromeApi = (globalThis as any).chrome || (window as any).chrome;
-          if (!chromeApi || !chromeApi.tabs || !chromeApi.scripting) {
-            throw new Error('Chrome 확장 프로그램 API를 사용할 수 없습니다.');
-          }
-
-          const tabs = await chromeApi.tabs.query({ active: true, currentWindow: true });
+          // 활성 탭 가져오기
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
           if (!tabs[0]?.id) {
-            throw new Error('활성 탭을 찾을 수 없습니다.');
+            throw new Error('활성 탭을 찾을 수 없습니다. 웹 페이지를 열고 다시 시도해주세요.');
           }
 
-          // 활성 탭에 스크립트 주입하여 window.ethereum 확인
-          const results = await chromeApi.scripting.executeScript({
-            target: { tabId: tabs[0].id },
-            func: () => {
-              return typeof window.ethereum !== 'undefined';
-            },
+          // Content script로 메시지 전송하여 MetaMask 연결
+          const response = await chrome.tabs.sendMessage(tabs[0].id, { 
+            type: 'REQUEST_ACCOUNTS' 
           });
-
-          if (!results[0]?.result) {
-            throw new Error('MetaMask가 설치되어 있지 않습니다. 웹 페이지를 열고 다시 시도해주세요.');
+          
+          if (!response.success) {
+            throw new Error(response.error || '지갑 연결에 실패했습니다.');
           }
 
-          // MetaMask 연결 요청
-          await chromeApi.scripting.executeScript({
-            target: { tabId: tabs[0].id },
-            func: () => {
-              if (window.ethereum) {
-                return window.ethereum.request({ method: 'eth_requestAccounts' });
-              }
-              throw new Error('MetaMask를 찾을 수 없습니다.');
-            },
-          });
-
-          // 계정 정보 가져오기
-          const accountResults = await chromeApi.scripting.executeScript({
-            target: { tabId: tabs[0].id },
-            func: () => {
-              if (window.ethereum) {
-                return window.ethereum.request({ method: 'eth_accounts' });
-              }
-              return [];
-            },
-          });
-
-          const accounts = accountResults[0]?.result || [];
-          if (accounts.length === 0) {
-            throw new Error('계정을 가져올 수 없습니다.');
-          }
-
-          // 체인 ID 가져오기
-          const chainIdResults = await chromeApi.scripting.executeScript({
-            target: { tabId: tabs[0].id },
-            func: () => {
-              if (window.ethereum) {
-                return window.ethereum.request({ method: 'eth_chainId' });
-              }
-              return null;
-            },
-          });
-
-          const chainId = chainIdResults[0]?.result || '0x14a34'; // Base Sepolia 기본값
-          const address = accounts[0];
+          const address = response.accounts[0];
+          const chainId = response.chainId;
 
           // 체인 ID를 기반으로 네트워크 이름 결정
           const networkName =
-            chainId === BASE_SEPOLIA_CHAIN_ID.slice(2) ||
-            chainId === BASE_SEPOLIA_CHAIN_ID
+            chainId === BASE_SEPOLIA_CHAIN_ID ||
+            chainId === BASE_SEPOLIA_CHAIN_ID.slice(2)
               ? 'base-sepolia'
-              : chainId === '0x2105' || chainId === '8453'
-              ? 'base'
+              : chainId === ARC_TESTNET_CHAIN_ID ||
+                chainId === ARC_TESTNET_CHAIN_ID.slice(2)
+              ? 'arc-testnet'
               : 'base-sepolia'; // 기본값
 
-          // RPC Provider를 통해 잔액 조회를 위해 provider 설정
-          // 팝업에서는 직접 provider를 사용할 수 없으므로, RPC 엔드포인트를 사용
+          // RPC Provider 설정 (읽기 전용)
           const rpcUrl = networkName === 'base-sepolia' 
             ? BASE_SEPOLIA_RPC 
-            : 'https://mainnet.base.org';
+            : ARC_TESTNET_RPC;
           
           const provider = new ethers.JsonRpcProvider(rpcUrl);
           
           set({
             provider,
-            signer: null, // 팝업에서는 직접 signer 사용 불가
+            signer: null, // Popup에서는 signer 사용 불가
             address,
             isConnected: true,
             network: networkName,
@@ -201,68 +173,79 @@ export const useWalletStore = create<WalletState>()(
       },
 
       switchNetwork: async (networkId: string) => {
-        const { provider } = get();
-        if (!provider || !window.ethereum) {
+        const { isConnected } = get();
+        if (!isConnected) {
           throw new Error('지갑이 연결되지 않았습니다.');
         }
 
         try {
-          // 네트워크 전환 시도
-          await window.ethereum.request({
-            method: 'wallet_switchEthereumChain',
-            params: [{ chainId: networkId }],
+          const isSepolia = networkId === BASE_SEPOLIA_CHAIN_ID;
+          const isArcTestnet = networkId === ARC_TESTNET_CHAIN_ID;
+          
+          // 활성 탭 가져오기
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          if (!tabs[0]?.id) {
+            throw new Error('활성 탭을 찾을 수 없습니다.');
+          }
+          
+          // 네트워크 파라미터 결정
+          let networkParams;
+          let networkName;
+          let rpcUrl;
+
+          if (isSepolia) {
+            networkName = 'base-sepolia';
+            rpcUrl = BASE_SEPOLIA_RPC;
+            networkParams = {
+              chainId: networkId,
+              chainName: 'Base Sepolia',
+              rpcUrls: [BASE_SEPOLIA_RPC],
+              nativeCurrency: {
+                name: 'ETH',
+                symbol: 'ETH',
+                decimals: 18,
+              },
+              blockExplorerUrls: ['https://sepolia.basescan.org'],
+            };
+          } else if (isArcTestnet) {
+            networkName = 'arc-testnet';
+            rpcUrl = ARC_TESTNET_RPC;
+            networkParams = {
+              chainId: networkId,
+              chainName: 'Arc Testnet',
+              rpcUrls: [ARC_TESTNET_RPC],
+              nativeCurrency: {
+                name: 'ETH',
+                symbol: 'ETH',
+                decimals: 18,
+              },
+              blockExplorerUrls: ['https://testnet.arcscan.app'],
+            };
+          } else {
+            throw new Error('지원하지 않는 네트워크입니다.');
+          }
+          
+          // Content script를 통해 네트워크 전환
+          const response = await chrome.tabs.sendMessage(tabs[0].id, {
+            type: 'SWITCH_NETWORK',
+            chainId: networkId,
+            networkParams,
           });
 
-          // 네트워크 이름 업데이트
-          const networkName =
-            networkId === BASE_SEPOLIA_CHAIN_ID ? 'base-sepolia' : 'base';
-          set({ network: networkName });
+          if (!response.success) {
+            throw new Error(response.error || '네트워크 전환에 실패했습니다.');
+          }
+
+          // RPC Provider 업데이트
+          const provider = new ethers.JsonRpcProvider(rpcUrl);
+          
+          set({ network: networkName, provider });
 
           // 잔액 업데이트
           await get().updateBalance();
         } catch (error: any) {
-          if (error.code === 4902) {
-            // 네트워크가 추가되지 않은 경우
-            const isSepolia = networkId === BASE_SEPOLIA_CHAIN_ID;
-            try {
-              await window.ethereum.request({
-                method: 'wallet_addEthereumChain',
-                params: [
-                  {
-                    chainId: networkId,
-                    chainName: isSepolia ? 'Base Sepolia' : 'Base Mainnet',
-                    rpcUrls: [
-                      isSepolia ? BASE_SEPOLIA_RPC : 'https://mainnet.base.org',
-                    ],
-                    nativeCurrency: {
-                      name: 'ETH',
-                      symbol: 'ETH',
-                      decimals: 18,
-                    },
-                    blockExplorerUrls: [
-                      isSepolia
-                        ? 'https://sepolia.basescan.org'
-                        : 'https://basescan.org',
-                    ],
-                  },
-                ],
-              });
-
-              // 네트워크 추가 후 다시 전환
-              const networkName = isSepolia ? 'base-sepolia' : 'base';
-              set({ network: networkName });
-              await get().updateBalance();
-            } catch (addError: any) {
-              throw new Error(
-                `네트워크 추가에 실패했습니다: ${addError.message || addError}`
-              );
-            }
-          } else if (error.code === 4001) {
-            // 사용자가 거부한 경우
-            throw new Error('네트워크 전환이 취소되었습니다.');
-          } else {
-            throw error;
-          }
+          console.error('Switch network error:', error);
+          throw error;
         }
       },
     }),

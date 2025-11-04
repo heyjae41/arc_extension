@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useWalletStore } from '@/store/walletStore';
-import { BASE_SEPOLIA_CHAIN_ID, BASE_MAINNET_CHAIN_ID } from '@/config/constants';
+import { BASE_SEPOLIA_CHAIN_ID, ARC_TESTNET_CHAIN_ID } from '@/config/constants';
 import './NetworkSwitch.css';
 
 function NetworkSwitch() {
   const { network, switchNetwork } = useWalletStore();
   const [isSwitching, setIsSwitching] = useState(false);
 
-  const handleSwitch = async (targetNetwork: 'base-sepolia' | 'base') => {
+  const handleSwitch = async (targetNetwork: 'base-sepolia' | 'arc-testnet') => {
     if (network === targetNetwork) return;
 
     setIsSwitching(true);
@@ -15,7 +15,7 @@ function NetworkSwitch() {
       const chainId =
         targetNetwork === 'base-sepolia'
           ? BASE_SEPOLIA_CHAIN_ID
-          : BASE_MAINNET_CHAIN_ID;
+          : ARC_TESTNET_CHAIN_ID;
       await switchNetwork(chainId);
     } catch (error: any) {
       console.error('네트워크 전환 실패:', error);
@@ -39,11 +39,11 @@ function NetworkSwitch() {
           Base Sepolia
         </button>
         <button
-          className={`network-button ${network === 'base' ? 'active' : ''}`}
-          onClick={() => handleSwitch('base')}
+          className={`network-button ${network === 'arc-testnet' ? 'active' : ''}`}
+          onClick={() => handleSwitch('arc-testnet')}
           disabled={isSwitching}
         >
-          Base Mainnet
+          Arc Testnet
         </button>
       </div>
       {isSwitching && (

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useWalletStore } from '@/store/walletStore';
 import { useTransactionStore } from '@/store/transactionStore';
 import { ethers } from 'ethers';
-import { USDC_ADDRESS, USDC_ABI } from '@/config/constants';
+import { USDC_ADDRESS, USDC_ABI, BASE_SEPOLIA_RPC, ARC_TESTNET_RPC } from '@/config/constants';
 import { saveTransaction } from '@/api/transactions';
 import './SendUSDC.css';
 
@@ -47,7 +47,7 @@ function SendUSDC() {
   };
 
   const handleSend = async () => {
-    if (!signer || !address) {
+    if (!address) {
       setError('지갑이 연결되지 않았습니다.');
       return;
     }
@@ -89,40 +89,45 @@ function SendUSDC() {
         throw new Error('현재 네트워크에서 USDC를 사용할 수 없습니다.');
       }
 
-      const usdcContract = new ethers.Contract(
-        usdcAddress,
-        USDC_ABI,
-        signer
-      );
-
+      // USDC 컨트랙트 인터페이스 생성
+      const usdcInterface = new ethers.Interface(USDC_ABI);
+      
       // USDC는 6 decimals
       const amountInWei = ethers.parseUnits(amount, 6);
 
-      // Gas 추정
-      let gasEstimate;
-      try {
-        gasEstimate = await usdcContract.transfer.estimateGas(
-          recipient,
-          amountInWei
-        );
-        // Gas 추정값에 20% 여유 추가
-        gasEstimate = (gasEstimate * BigInt(120)) / BigInt(100);
-      } catch (gasError: any) {
-        throw new Error(
-          `Gas 추정 실패: ${gasError.reason || gasError.message || '알 수 없는 오류'}`
-        );
+      // transfer 함수 호출 데이터 생성
+      const data = usdcInterface.encodeFunctionData('transfer', [
+        recipient,
+        amountInWei,
+      ]);
+
+      // 활성 탭 가져오기
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tabs[0]?.id) {
+        throw new Error('활성 탭을 찾을 수 없습니다.');
       }
 
-      // 트랜잭션 전송
-      const tx = await usdcContract.transfer(recipient, amountInWei, {
-        gasLimit: gasEstimate,
+      // Content script를 통해 트랜잭션 전송
+      const response = await chrome.tabs.sendMessage(tabs[0].id, {
+        type: 'SEND_TRANSACTION',
+        transaction: {
+          from: address,
+          to: usdcAddress,
+          data: data,
+          value: '0x0',
+        },
       });
 
-      setTxHash(tx.hash);
+      if (!response.success) {
+        throw new Error(response.error || '트랜잭션 전송에 실패했습니다.');
+      }
+
+      const txHash = response.txHash;
+      setTxHash(txHash);
 
       // 트랜잭션 상태 추적 시작
       transactionId = addPendingTransaction({
-        txHash: tx.hash,
+        txHash: txHash,
         status: 'pending',
         from: address,
         to: recipient,
@@ -132,7 +137,7 @@ function SendUSDC() {
 
       // 백엔드에 트랜잭션 저장 (비동기, 실패해도 계속 진행)
       saveTransactionWithRetry({
-        txHash: tx.hash,
+        txHash: txHash,
         from: address,
         to: recipient,
         amount: amount,
@@ -142,51 +147,91 @@ function SendUSDC() {
         console.error('백엔드 저장 실패 (무시):', err);
       });
 
-      // 트랜잭션 확인 대기
-      const receipt = await tx.wait();
-
-      if (receipt.status === 1) {
-        // 성공
-        if (transactionId) {
-          updateTransactionStatus(transactionId, 'confirmed');
-        }
-
-        // 백엔드 트랜잭션 상태 업데이트 (성공 확인 후)
-        saveTransactionWithRetry({
-          txHash: receipt.hash,
-          from: address,
-          to: recipient,
+      // 알림 전송
+      try {
+        chrome.runtime.sendMessage({
+          type: 'TRANSACTION_PENDING',
+          txHash: txHash,
           amount: amount,
-          memo: memo || null,
-          network: network,
-        }).catch((err) => {
-          console.error('백엔드 업데이트 실패 (무시):', err);
         });
+      } catch (err) {
+        // 알림 실패는 무시
+      }
 
-        // 알림 전송
+      // 트랜잭션 확인 대기 (폴링 방식)
+      let confirmed = false;
+      let attempts = 0;
+      const maxAttempts = 60; // 최대 60회 시도 (약 2분)
+
+      while (!confirmed && attempts < maxAttempts) {
+        attempts++;
+        await new Promise((resolve) => setTimeout(resolve, 2000)); // 2초 대기
+
         try {
-          chrome.runtime.sendMessage({
-            type: 'TRANSACTION_COMPLETE',
-            txHash: receipt.hash,
-            amount: amount,
-          });
-        } catch (err) {
-          // 알림 실패는 무시
-        }
+          // RPC를 통해 트랜잭션 receipt 확인
+          const provider = new ethers.JsonRpcProvider(
+            network === 'base-sepolia' ? BASE_SEPOLIA_RPC : ARC_TESTNET_RPC
+          );
+          const receipt = await provider.getTransactionReceipt(txHash);
 
-        setSuccess(
-          `송금 완료! 트랜잭션 해시: ${receipt.hash.slice(0, 10)}...`
-        );
-        setRecipient('');
-        setAmount('');
-        setMemo('');
-        await updateBalance();
-      } else {
-        // 실패
-        if (transactionId) {
-          updateTransactionStatus(transactionId, 'failed', '트랜잭션이 실패했습니다.');
+          if (receipt) {
+            if (receipt.status === 1) {
+              // 성공
+              confirmed = true;
+              if (transactionId) {
+                updateTransactionStatus(transactionId, 'confirmed');
+              }
+
+              // 백엔드 트랜잭션 상태 업데이트
+              saveTransactionWithRetry({
+                txHash: txHash,
+                from: address,
+                to: recipient,
+                amount: amount,
+                memo: memo || null,
+                network: network,
+              }).catch((err) => {
+                console.error('백엔드 업데이트 실패 (무시):', err);
+              });
+
+              // 알림 전송
+              try {
+                chrome.runtime.sendMessage({
+                  type: 'TRANSACTION_COMPLETE',
+                  txHash: txHash,
+                  amount: amount,
+                  network: network,
+                });
+              } catch (err) {
+                // 알림 실패는 무시
+              }
+
+              setSuccess(
+                `송금 완료! 트랜잭션 해시: ${txHash.slice(0, 10)}...`
+              );
+              setRecipient('');
+              setAmount('');
+              setMemo('');
+              await updateBalance();
+            } else {
+              // 실패
+              if (transactionId) {
+                updateTransactionStatus(transactionId, 'failed', '트랜잭션이 실패했습니다.');
+              }
+              throw new Error('트랜잭션이 실패했습니다.');
+            }
+          }
+        } catch (pollError) {
+          // 폴링 중 에러는 무시하고 계속 시도
+          console.log('Polling attempt', attempts, '- waiting for confirmation');
         }
-        throw new Error('트랜잭션이 실패했습니다.');
+      }
+
+      if (!confirmed) {
+        // 타임아웃
+        setSuccess(
+          `트랜잭션이 전송되었습니다. 확인 중입니다...\n해시: ${txHash.slice(0, 10)}...`
+        );
       }
     } catch (err: any) {
       console.error('송금 실패:', err);
@@ -203,6 +248,8 @@ function SendUSDC() {
       let errorMessage = '송금에 실패했습니다.';
       if (err.code === 'ACTION_REJECTED' || err.code === 4001) {
         errorMessage = '트랜잭션이 취소되었습니다.';
+      } else if (err.message && err.message.includes('User denied')) {
+        errorMessage = '사용자가 트랜잭션을 거부했습니다.';
       } else if (err.reason) {
         errorMessage = err.reason;
       } else if (err.message) {
@@ -211,6 +258,16 @@ function SendUSDC() {
 
       setError(errorMessage);
       setTxHash(null);
+
+      // 알림 전송
+      try {
+        chrome.runtime.sendMessage({
+          type: 'TRANSACTION_FAILED',
+          error: errorMessage,
+        });
+      } catch (notifErr) {
+        // 알림 실패는 무시
+      }
     } finally {
       setIsSending(false);
     }

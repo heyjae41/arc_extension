@@ -9,17 +9,38 @@ import './WalletDashboard.css';
 function WalletDashboard() {
   const { address, disconnect } = useWalletStore();
   const [activeTab, setActiveTab] = useState<'send' | 'history'>('send');
+  const [copied, setCopied] = useState(false);
 
   const formatAddress = (addr: string | null) => {
     if (!addr) return '';
     return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
   };
 
+  const copyAddress = async () => {
+    if (!address) return;
+    
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error('Failed to copy address:', err);
+    }
+  };
+
   return (
     <div className="wallet-dashboard">
       <div className="wallet-header">
         <div className="wallet-info">
-          <div className="wallet-address">{formatAddress(address)}</div>
+          <div 
+            className="wallet-address" 
+            onClick={copyAddress}
+            title="클릭하여 주소 복사"
+            style={{ cursor: 'pointer' }}
+          >
+            {formatAddress(address)}
+            {copied && <span style={{ marginLeft: '8px', color: '#4caf50', fontSize: '12px' }}>✓ 복사됨!</span>}
+          </div>
         </div>
         <button onClick={disconnect} className="disconnect-button">
           연결 해제
